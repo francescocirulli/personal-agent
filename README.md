@@ -176,6 +176,18 @@ Select a GitHub repository when creating a chat, or use a chat without a reposit
 
 Cancelling a chat waiting for the first shared clone does not interrupt other waiting chats. When all waiters cancel, the clone stops and its temporary directory is removed; a later chat can retry. Forks inherit the mode: a shared fork sees the same current files, not a snapshot of the repository at the selected message. Chats without a repository and chats created before this feature remain isolated.
 
+On touch-first devices, Enter inserts a newline; use the send button to submit.
+On desktop, Enter sends and Shift+Enter inserts a newline. While composing on a
+touch device, secondary Git controls collapse and the layout follows the visible
+viewport to keep the composer above the keyboard.
+
+Chats follow new responses only while you are near the bottom. Scrolling up keeps
+your reading position stable; use **Nuova risposta** or **Torna in fondo** to return
+to the latest content. Reading positions are saved per chat in this browser tab,
+including across reloads. Search links still jump to the requested message. The
+latest response is marked read only when a readable portion is visible in the
+focused chat, with no dialog covering it.
+
 After stopping a task, use **Riprendi** on the **Fermato** card to continue it in the same chat. This starts a new turn with the saved session, original request, and attachments; it does not restore a process checkpoint. The agent is asked to check existing work before continuing. The stopped turn remains in history. Resume is available for the latest stopped task with a saved request; an audio recording stopped before transcription must be sent again. Resuming preserves any paused backlog and does not change the current draft.
 
 ### 7. Enable optional services

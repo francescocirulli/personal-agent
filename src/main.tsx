@@ -1,3 +1,6 @@
+import { useMobileViewport } from './useMobileViewport';
+import { useChatScroll } from './useChatScroll';
+import { useVisibleReadReceipt } from './useVisibleReadReceipt';
 import { CommandSuggestions } from './CommandSuggestions';
 import { AccountProfile } from './AccountProfile';
 import { SettingsTabs, type SettingsTab } from './SettingsTabs';
@@ -22,6 +25,7 @@ import { createRoot } from 'react-dom/client';
 import { ChatMarkdown } from './ChatMarkdown';
 import {
   ArrowUp,
+  ArrowDown,
   Paperclip,
   AudioLines,
   Bell,
@@ -72,6 +76,7 @@ import { BrowserPanel } from './BrowserPanel';
 const agentName = (agent?: string) => (agent === 'codex' ? 'Codex' : 'Claude Code');
 const MarkdownReader = React.lazy(() => import('./MarkdownReader'));
 function App() {
+  const mobile = useMobileViewport();
   const [markdownDocument, setMarkdownDocument] = useState<MarkdownDocument>();
   const [activityOpen, setActivityOpen] = useState(false);
   const [diffOpen, setDiffOpen] = useState(false);
@@ -98,7 +103,6 @@ function App() {
   const [targetMessage, setTargetMessage] = useState<string | null>(
     new URLSearchParams(location.search).get('message'),
   );
-  const jumpPending = useRef(!!new URLSearchParams(location.search).get('message'));
   const [forking, setForking] = useState<string | null>(null);
   const [sendingNow, setSendingNow] = useState<string | null>(null);
   const sendPending = useRef(false);
@@ -160,8 +164,7 @@ function App() {
     selection = useRef(selected),
     voiceSelection = useRef(voiceChat),
     config = useRef(settings),
-    detailRef = useRef(detail),
-    bottom = useRef<HTMLDivElement>(null);
+    detailRef = useRef(detail);
   selection.current = selected;
   voiceSelection.current = voiceChat;
   config.current = settings;
@@ -298,7 +301,6 @@ function App() {
     setSidebar(false);
     setPreview('');
     setTargetMessage(null);
-    jumpPending.current = false;
     setError('');
     history.replaceState({}, '', `/?chat=${id}`);
   }
@@ -477,70 +479,30 @@ function App() {
   const lastResponseId = current?.messages
     .filter((message) => message.role === 'assistant')
     .at(-1)?.id;
-  useEffect(() => {
-    const markRead = () => {
-      if (
-        !current ||
-        !lastResponseId ||
-        document.hidden ||
-        !document.hasFocus() ||
-        notificationsOpen ||
-        preferencesOpen ||
-        sidebar ||
-        markdownDocument ||
-        create ||
-        chatMenu
-      )
-        return;
-      void api<{ unreadCount: number }>(`/conversations/${current.id}/read`, {
-        messageId: lastResponseId,
-      })
-        .then(({ unreadCount }) => updateAppBadge(unreadCount))
-        .catch(() => {});
-    };
-    markRead();
-    window.addEventListener('focus', markRead);
-    document.addEventListener('visibilitychange', markRead);
-    return () => {
-      window.removeEventListener('focus', markRead);
-      document.removeEventListener('visibilitychange', markRead);
-    };
-  }, [
+  const readingBlocked = !!(
+    notificationsOpen ||
+    preferencesOpen ||
+    sidebar ||
+    markdownDocument ||
+    create ||
+    chatMenu ||
+    diffOpen ||
+    voiceChat
+  );
+  const reading = useChatScroll(
     current?.id,
-    lastResponseId,
-    markdownDocument,
-    notificationsOpen,
-    preferencesOpen,
-    sidebar,
-    connected,
-    create,
-    chatMenu,
-  ]);
+    targetMessage,
+    current?.messages.at(-1)?.id,
+    preview,
+    readingBlocked || activityOpen,
+  );
+  useVisibleReadReceipt(reading.scroller, current?.id, lastResponseId, readingBlocked, connected);
   useEffect(() => {
     updateAppBadge(chats.reduce((sum, chat) => sum + (chat.unread_count || 0), 0));
   }, [chats]);
   useEffect(() => {
     setActivityOpen(false);
   }, [selected]);
-  useEffect(() => {
-    if (!jumpPending.current && !markdownDocument && !activityOpen)
-      bottom.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [current?.messages.length, preview]);
-  useEffect(() => {
-    if (
-      !jumpPending.current ||
-      !targetMessage ||
-      !current?.messages.some((m) => m.id === targetMessage)
-    )
-      return;
-    const timer = setTimeout(() => {
-      document
-        .getElementById(`message-${targetMessage}`)
-        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      jumpPending.current = false;
-    }, 100);
-    return () => clearTimeout(timer);
-  }, [targetMessage, current?.id, current?.messages.length]);
   useEffect(() => {
     const visibility = () => {
       if (document.hidden) stopVoice();
@@ -661,6 +623,7 @@ function App() {
         body = form;
       }
       await api(`/conversations/${chatId}/turns`, body);
+      if (selection.current === chatId) reading.goToLatest();
       if (!blob)
         await deleteDraft(chatId).catch(() =>
           setError('Messaggio inviato, ma non è stato possibile eliminare la bozza locale.'),
@@ -905,7 +868,6 @@ function App() {
               onSelect={(chatId, messageId) => {
                 choose(chatId);
                 setTargetMessage(messageId);
-                jumpPending.current = true;
                 history.replaceState({}, '', `/?chat=${chatId}&message=${messageId}`);
               }}
             />
@@ -1138,155 +1100,169 @@ function App() {
                 onSaved={() => refresh(current.id)}
               />
             )}
-            <div className="messages" aria-live="polite">
-              {!current.messages.length && !working && (
-                <div className="empty-chat">
-                  <div className="empty-orb">
-                    <AudioLines size={34} />
-                  </div>
-                  <h2>Scrivi il primo messaggio</h2>
-                  <p>Puoi allegare file o usare la voce.</p>
-                  <button className="soft-button" disabled={!settings} onClick={startVoice}>
-                    <AudioLines size={17} /> Usa la voce
-                  </button>
-                </div>
-              )}
-              {current.messages.map((message) => (
-                <article
-                  id={`message-${message.id}`}
-                  className={`message ${message.role} ${targetMessage === message.id ? 'search-highlight' : ''}`}
-                  key={message.id}
-                >
-                  <div className="message-author">
-                    {message.role === 'user' ? (
-                      <span className="mini-avatar">TU</span>
-                    ) : (
-                      <AgentLogo agent={current.agent} />
-                    )}
-                    <strong>{message.role === 'user' ? 'Tu' : agentName(current.agent)}</strong>
-                    <time>
-                      {new Date(message.created_at).toLocaleTimeString('it-IT', {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </time>
-                  </div>
-                  {message.role === 'assistant' &&
-                    (() => {
-                      const route = current.runs.find((run) => run.id === message.run_id)?.routing;
-                      return (
-                        route && (
-                          <p
-                            className="routing-badge"
-                            title="Modello ed effort richiesti alla CLI per questo turno"
-                          >
-                            {route.source === 'jev'
-                              ? 'JEV'
-                              : route.source === 'demo'
-                                ? 'Demo'
-                                : 'Routing'}{' '}
-                            → {route.selected.model || 'Predefinito CLI / sessione'} ·{' '}
-                            {route.selected.effort}
-                            {route.reason && <small>{routingReasons[route.reason]}</small>}
-                          </p>
-                        )
-                      );
-                    })()}
-                  {!!message.attachments?.length && (
-                    <div className="image-attachments">
-                      {message.attachments
-                        .filter((file) => file.mime === 'image/jpeg')
-                        .map((image) => (
-                          <a
-                            key={image.id}
-                            href={`/api/conversations/${current.id}/images/${image.id}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            aria-label={`Apri immagine ${image.name}`}
-                          >
-                            <img
-                              src={`/api/conversations/${current.id}/images/${image.id}`}
-                              alt={image.name}
-                              loading="lazy"
-                            />
-                          </a>
-                        ))}
+            <div className="messages-region">
+              <div className="messages" aria-live="polite" ref={reading.scroller}>
+                <div ref={reading.content}>
+                  {!current.messages.length && !working && (
+                    <div className="empty-chat">
+                      <div className="empty-orb">
+                        <AudioLines size={34} />
+                      </div>
+                      <h2>Scrivi il primo messaggio</h2>
+                      <p>Puoi allegare file o usare la voce.</p>
+                      <button className="soft-button" disabled={!settings} onClick={startVoice}>
+                        <AudioLines size={17} /> Usa la voce
+                      </button>
                     </div>
                   )}
-                  <FileCards
-                    chatId={current.id}
-                    onRead={openMarkdown}
-                    files={(message.attachments || []).filter((file) => file.mime !== 'image/jpeg')}
-                  />
-                  <div className="message-body">
-                    <ChatMarkdown text={message.text} />
-                  </div>
-                  {message.role === 'assistant' && (
-                    <div className="message-actions">
-                      <button
-                        className={`listen ${playingId === message.id && playState !== 'idle' ? 'listening' : ''}`}
-                        onClick={() => void playMessage(current.id, message.id)}
-                      >
-                        {playingId === message.id && playState === 'loading' ? (
-                          <LoaderCircle size={14} className="spin" />
-                        ) : playingId === message.id && playState === 'playing' ? (
-                          <Pause size={13} />
+                  {current.messages.map((message) => (
+                    <article
+                      id={`message-${message.id}`}
+                      className={`message ${message.role} ${targetMessage === message.id ? 'search-highlight' : ''}`}
+                      key={message.id}
+                    >
+                      <div className="message-author">
+                        {message.role === 'user' ? (
+                          <span className="mini-avatar">TU</span>
                         ) : (
-                          <Volume2 size={15} />
-                        )}{' '}
-                        {playingId === message.id && playState === 'playing'
-                          ? 'Pausa'
-                          : playingId === message.id && playState === 'paused'
-                            ? 'Riprendi'
-                            : playingId === message.id && playState === 'loading'
-                              ? 'Annulla audio'
-                              : 'Ascolta'}
-                      </button>
-                      <button
-                        className="listen"
-                        aria-label="Fork da questo messaggio"
-                        title="Crea una nuova chat fino a questa risposta"
-                        disabled={!!forking}
-                        onClick={() => void forkChat(message.id)}
-                      >
-                        {forking === message.id ? (
-                          <LoaderCircle size={15} className="spin" />
-                        ) : (
-                          <GitFork size={15} />
+                          <AgentLogo agent={current.agent} />
                         )}
-                        Fork
-                      </button>
-                    </div>
-                  )}
-                </article>
-              ))}
-              <WorkStatus
-                key={current.id}
-                chat={current}
-                connected={connected}
-                sending={sending}
-                preview={preview}
-                activityOpen={activityOpen}
-                onActivityOpenChange={setActivityOpen}
-                onStop={() =>
-                  api(`/conversations/${current.id}/cancel`, {}).catch((e) => setError(e.message))
-                }
-                onResume={async (runId) => {
-                  setError('');
-                  try {
-                    await api(`/conversations/${current.id}/runs/${runId}/resume`, {});
-                    await refresh(current.id);
-                  } catch (e) {
-                    setError((e as Error).message);
-                  }
-                }}
-                onChanges={(mode) => {
-                  stopVoice();
-                  setDiffMode(mode);
-                  setDiffOpen(true);
-                }}
-              />
-              <div ref={bottom} />
+                        <strong>{message.role === 'user' ? 'Tu' : agentName(current.agent)}</strong>
+                        <time>
+                          {new Date(message.created_at).toLocaleTimeString('it-IT', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </time>
+                      </div>
+                      {message.role === 'assistant' &&
+                        (() => {
+                          const route = current.runs.find(
+                            (run) => run.id === message.run_id,
+                          )?.routing;
+                          return (
+                            route && (
+                              <p
+                                className="routing-badge"
+                                title="Modello ed effort richiesti alla CLI per questo turno"
+                              >
+                                {route.source === 'jev'
+                                  ? 'JEV'
+                                  : route.source === 'demo'
+                                    ? 'Demo'
+                                    : 'Routing'}{' '}
+                                → {route.selected.model || 'Predefinito CLI / sessione'} ·{' '}
+                                {route.selected.effort}
+                                {route.reason && <small>{routingReasons[route.reason]}</small>}
+                              </p>
+                            )
+                          );
+                        })()}
+                      {!!message.attachments?.length && (
+                        <div className="image-attachments">
+                          {message.attachments
+                            .filter((file) => file.mime === 'image/jpeg')
+                            .map((image) => (
+                              <a
+                                key={image.id}
+                                href={`/api/conversations/${current.id}/images/${image.id}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                aria-label={`Apri immagine ${image.name}`}
+                              >
+                                <img
+                                  src={`/api/conversations/${current.id}/images/${image.id}`}
+                                  alt={image.name}
+                                  loading="lazy"
+                                />
+                              </a>
+                            ))}
+                        </div>
+                      )}
+                      <FileCards
+                        chatId={current.id}
+                        onRead={openMarkdown}
+                        files={(message.attachments || []).filter(
+                          (file) => file.mime !== 'image/jpeg',
+                        )}
+                      />
+                      <div className="message-body">
+                        <ChatMarkdown text={message.text} />
+                      </div>
+                      {message.role === 'assistant' && (
+                        <div className="message-actions">
+                          <button
+                            className={`listen ${playingId === message.id && playState !== 'idle' ? 'listening' : ''}`}
+                            onClick={() => void playMessage(current.id, message.id)}
+                          >
+                            {playingId === message.id && playState === 'loading' ? (
+                              <LoaderCircle size={14} className="spin" />
+                            ) : playingId === message.id && playState === 'playing' ? (
+                              <Pause size={13} />
+                            ) : (
+                              <Volume2 size={15} />
+                            )}{' '}
+                            {playingId === message.id && playState === 'playing'
+                              ? 'Pausa'
+                              : playingId === message.id && playState === 'paused'
+                                ? 'Riprendi'
+                                : playingId === message.id && playState === 'loading'
+                                  ? 'Annulla audio'
+                                  : 'Ascolta'}
+                          </button>
+                          <button
+                            className="listen"
+                            aria-label="Fork da questo messaggio"
+                            title="Crea una nuova chat fino a questa risposta"
+                            disabled={!!forking}
+                            onClick={() => void forkChat(message.id)}
+                          >
+                            {forking === message.id ? (
+                              <LoaderCircle size={15} className="spin" />
+                            ) : (
+                              <GitFork size={15} />
+                            )}
+                            Fork
+                          </button>
+                        </div>
+                      )}
+                    </article>
+                  ))}
+                  <WorkStatus
+                    key={current.id}
+                    chat={current}
+                    connected={connected}
+                    sending={sending}
+                    preview={preview}
+                    activityOpen={activityOpen}
+                    onActivityOpenChange={setActivityOpen}
+                    onStop={() =>
+                      api(`/conversations/${current.id}/cancel`, {}).catch((e) =>
+                        setError(e.message),
+                      )
+                    }
+                    onResume={async (runId) => {
+                      setError('');
+                      try {
+                        await api(`/conversations/${current.id}/runs/${runId}/resume`, {});
+                        await refresh(current.id);
+                      } catch (e) {
+                        setError((e as Error).message);
+                      }
+                    }}
+                    onChanges={(mode) => {
+                      stopVoice();
+                      setDiffMode(mode);
+                      setDiffOpen(true);
+                    }}
+                  />
+                </div>
+              </div>
+              {reading.away && (
+                <button type="button" className="jump-to-latest" onClick={reading.goToLatest}>
+                  {reading.hasNew ? 'Nuova risposta' : 'Torna in fondo'} <ArrowDown size={16} />
+                </button>
+              )}
             </div>
             <DiffPanel
               key={current.id}
@@ -1352,6 +1328,7 @@ function App() {
                 <textarea
                   ref={messageInput}
                   rows={1}
+                  enterKeyHint={mobile ? 'enter' : 'send'}
                   aria-label="Messaggio"
                   placeholder={
                     run?.status === 'awaiting_input'
@@ -1365,7 +1342,7 @@ function App() {
                   maxLength={40000}
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    if (e.key === 'Enter' && !mobile && !e.shiftKey && !e.nativeEvent.isComposing) {
                       e.preventDefault();
                       if ((draft.trim() || images.length) && !sending) void send(draft);
                     }

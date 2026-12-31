@@ -30,7 +30,7 @@ for (const agent of ['claude', 'codex'] as const) {
       await menu.getByRole('button', { name: /\/usage/ }).click();
       await expect(input).toHaveValue('/usage');
       await expect(input).toBeFocused();
-      await input.press('Enter');
+      await page.getByRole('button', { name: 'Invia messaggio', exact: true }).click();
       await expect(
         page.locator('.message.assistant').getByText('/usage · Dimostrazione', { exact: true }),
       ).toBeVisible();
@@ -40,7 +40,7 @@ for (const agent of ['claude', 'codex'] as const) {
         page.locator('.message.assistant').getByText('/usage · Dimostrazione', { exact: true }),
       ).toBeVisible();
       await input.fill('/unsupported');
-      await input.press('Enter');
+      await page.getByRole('button', { name: 'Invia messaggio', exact: true }).click();
       await expect(page.getByText(/Comando non supportato\. Usa/)).toBeVisible();
       await expect(input).toHaveValue('/unsupported');
       const detail = await (await request.get(route)).json();
