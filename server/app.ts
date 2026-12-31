@@ -26,7 +26,7 @@ import {
   type ChatToolsView,
 } from './chat-tools';
 import { prepareImages, ImageError, type ChatImage } from './images';
-import { modelSchema } from './agent-models';
+import { claudeModelSchema, modelSchema } from './agent-models';
 import { AgentModelCatalog } from './agent-model-catalog';
 import { codexSessionModel } from './session-model';
 import express, { type Request, type Response, type NextFunction } from 'express';
@@ -1215,7 +1215,7 @@ export function createApp(config: Config, routingDependencies: RoutingDependenci
   });
   app.post('/api/conversations/:id/model', (req, res) => {
     const chat = getChat(String(req.params.id));
-    const model = modelSchema.parse(req.body.model);
+    const model = (chat.agent === 'claude' ? claudeModelSchema : modelSchema).parse(req.body.model);
     if (chat.routing) store.saveRouting(chat.id, { ...chat.routing, enabled: false });
     store.db.prepare('UPDATE conversations SET model=? WHERE id=?').run(model, chat.id);
     publish({ type: 'changed', conversationId: chat.id });

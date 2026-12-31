@@ -18,6 +18,7 @@ export function normalize(agent: 'claude' | 'codex', e: any): Normalized[] {
         : e.type === 'assistant' && !e.parent_tool_use_id
           ? e.message?.model
           : null,
+      agent,
     );
     if (model) out.push({ type: 'model', value: model });
     if (e.type === 'assistant' && !e.parent_tool_use_id) {

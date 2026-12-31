@@ -222,25 +222,30 @@ Store `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and a real `VAPID_SUBJECT` (for e
 
 **Skills:** manage global skill instructions in settings and select which agents and chats can use them. New chats inherit globally available MCP connections but start with global skills unselected. Repository skills remain available from their project directories.
 
+**Model selection:** the chat picker reads each CLI's catalog without sending a
+prompt. Codex uses `model/list`. Claude Code reports the version behind each
+alias during initialization. Pick an alias such as `opus` to follow CLI updates,
+or select its full model ID under **Versioni fisse** to keep a specific version.
+Refreshing never rewrites an existing selection. The model actually reported by
+a running or previous session appears separately.
+
+Each catalog is cached for five minutes. **Aggiorna modelli** requests a fresh
+read. On failure, a warning identifies saved results or the fallback list
+(Claude aliases or the Codex cache at `AGENT_CODEX_HOME/models_cache.json`,
+defaulting to `~/.codex/models_cache.json`). Subsequent reads can retry after
+15 seconds. Catalog entries depend on CLI configuration and do not guarantee
+subscription access.
+
+New models can require a CLI update. Docker builds pin Claude Code to `2.1.358`
+and Codex to `0.180.0`. Rebuild the image to update an existing deployment.
+For host installations, update the binaries used by `CLAUDE_BIN` and `CODEX_BIN`.
+
 **Experimental Codex routing:** configure `OPENROUTER_API_KEY`, then enable experimental
 features and JEV under **Impostazioni → Sperimentali**. In a new Codex chat, expand
 **Funzionalità sperimentali** below the MCP/skills picker and select JEV, allowed models
 and efforts, and an explicit fallback pair. Existing chats have the same controls.
-The server reads the available models through the authenticated Codex CLI's
-`model/list` command, without starting an agent turn. Results are cached for five
-minutes; **Aggiorna modelli** in the chat model picker requests a new read. If the
-CLI is unavailable, the last catalog or `AGENT_CODEX_HOME/models_cache.json`
-(`~/.codex/models_cache.json` by default) is shown with a warning; subsequent reads
-can retry after 15 seconds. The picker displays model IDs when their names are ambiguous and the
-catalog read time when available. Existing model selections are preserved.
 Only visible GPT models with known supported efforts and text input are eligible
-for routing. Catalog presence is not a guarantee of subscription access.
-
-New model releases may require a CLI update as well as a catalog refresh. Docker
-builds pin Codex to `0.180.0`; rebuild the image to update an existing deployment.
-For host installations, update the CLI used by `CODEX_BIN`. Claude's `opus`,
-`sonnet`, and `haiku` entries remain official rolling aliases, not version claims;
-the actual model reported by the CLI is displayed separately after execution.
+for routing.
 
 JEV uses OpenRouter's Decisions API to choose a model/effort pair before each turn.
 It sends a bounded amount of recent chat text to OpenRouter/TypeSafe and incurs a

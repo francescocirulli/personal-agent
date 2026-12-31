@@ -35,7 +35,8 @@ export function ModelPicker({ chat, onSaved }: { chat: Chat; onSaved(): Promise<
     experiments.smartRouting &&
     (experiments.configured || experiments.demo);
   const [catalog, setCatalog] = useState<{
-    models: { id: string; name: string }[];
+    models: { id: string; name: string; pinned?: boolean }[];
+    defaultModel?: string;
     source: string;
     fetchedAt?: string | null;
   }>({ models: [], source: '' });
@@ -98,11 +99,16 @@ export function ModelPicker({ chat, onSaved }: { chat: Chat; onSaved(): Promise<
     }
   }
   const selectedModel = catalog.models.find((model) => model.id === chat.model);
+  const pinned = catalog.models.filter((model) => model.pinned);
+  const defaultName =
+    pinned.find((model) => model.id === catalog.defaultModel)?.name || catalog.defaultModel;
   const modelName = chat.model
     ? selectedModel
       ? modelLabel(selectedModel)
       : chat.model
-    : 'Modello predefinito';
+    : defaultName
+      ? `${defaultName} · predefinito`
+      : 'Modello predefinito';
   const fetchedAt = catalog.fetchedAt ? new Date(catalog.fetchedAt) : null;
   const actual = chat.actualModel;
   const displayedModel = chat.modelPending
@@ -191,16 +197,31 @@ export function ModelPicker({ chat, onSaved }: { chat: Chat; onSaved(): Promise<
             }}
           >
             <option value="">
-              Predefinito CLI / sessione{!chat.model && actual ? ` · ${actual.id}` : ''}
+              {!chat.model && actual
+                ? `Predefinito CLI / sessione · ${actual.id}`
+                : defaultName
+                  ? `${defaultName} · predefinito CLI`
+                  : 'Predefinito CLI / sessione'}
             </option>
             {chat.model && !catalog.models.some((m) => m.id === chat.model) && (
               <option value={chat.model}>{chat.model}</option>
             )}
-            {catalog.models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {modelLabel(m)}
-              </option>
-            ))}
+            {catalog.models
+              .filter((m) => !m.pinned)
+              .map((m) => (
+                <option key={m.id} value={m.id}>
+                  {modelLabel(m)}
+                </option>
+              ))}
+            {pinned.length > 0 && (
+              <optgroup label="Versioni fisse">
+                {pinned.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {modelLabel(m)}
+                  </option>
+                ))}
+              </optgroup>
+            )}
             <option value="__custom">Altro modello…</option>
           </select>
         </label>
@@ -243,17 +264,15 @@ export function ModelPicker({ chat, onSaved }: { chat: Chat; onSaved(): Promise<
             </button>
           </form>
         )}
-        {chat.agent === 'codex' && (
-          <button
-            type="button"
-            disabled={loadingCatalog}
-            onClick={() =>
-              setCatalogRequest((request) => ({ version: request.version + 1, force: true }))
-            }
-          >
-            {loadingCatalog ? 'Aggiornamento modelli…' : 'Aggiorna modelli'}
-          </button>
-        )}
+        <button
+          type="button"
+          disabled={loadingCatalog}
+          onClick={() =>
+            setCatalogRequest((request) => ({ version: request.version + 1, force: true }))
+          }
+        >
+          {loadingCatalog ? 'Aggiornamento modelli…' : 'Aggiorna modelli'}
+        </button>
         <small aria-live="polite">
           Dal prossimo messaggio. {catalog.source} I livelli di effort supportati dipendono dal
           modello.

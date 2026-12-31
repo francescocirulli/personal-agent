@@ -7,6 +7,7 @@ import { effortLevels, type Effort } from './agent-effort';
 
 export interface AgentModel {
   id: string;
+  pinned?: boolean;
   name: string;
   description: string;
   efforts: Effort[];
@@ -16,17 +17,16 @@ export interface AgentModel {
 }
 export interface AgentCatalog {
   models: AgentModel[];
+  defaultModel?: string;
   source: string;
   fetchedAt: string | null;
   stale?: boolean;
 }
 
-export const modelSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(160)
-  .regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/)
+const modelId = z.string().trim().min(1).max(160);
+export const modelSchema = modelId.regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/).nullable();
+export const claudeModelSchema = modelId
+  .regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*(?:\[1m\])?$/)
   .nullable();
 export async function agentModels(agent: Agent, demo = false): Promise<AgentCatalog> {
   if (agent === 'claude')

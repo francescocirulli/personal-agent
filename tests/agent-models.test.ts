@@ -107,6 +107,13 @@ test('per-chat model survives restart, keeps session/history, validates input an
     assert.deepEqual({ ...runtime.store.conversation(id) }, { ...beforeEffort, effort: 'low' });
     const other = runtime.store.create('claude', null, 'Altra');
     assert.equal(other.model, null);
+    for (const model of ['opus[1m]', 'claude-opus-4-6[1m]']) {
+      assert.equal((await request(`/conversations/${other.id}/model`, { model })).status, 200);
+      assert.equal(runtime.store.conversation(other.id)!.model, model);
+      assert.equal((await request(`/conversations/${id}/model`, { model })).status, 400);
+    }
+    for (const model of ['opus[anything]', 'opus[1m]extra', '--bad[1m]'])
+      assert.equal((await request(`/conversations/${other.id}/model`, { model })).status, 400);
     assert.ok(
       ((await (await request(`/conversations/${other.id}/models`)).json()) as any).models.some(
         (m: any) => m.id === 'sonnet',

@@ -113,3 +113,59 @@ test('catalog errors remain retryable and opening the picker fetches new data', 
     await request.post(route + '/delete', { data: {} });
   }
 });
+
+test('Claude refresh updates the alias version and keeps a pinned choice across reloads', async ({
+  page,
+  request,
+}) => {
+  const chat = await (
+    await request.post('/api/conversations', {
+      data: { agent: 'claude', title: 'Versioni Claude' },
+    })
+  ).json();
+  const route = `/api/conversations/${chat.id}`;
+  try {
+    await request.post(route + '/model', { data: { model: 'opus' } });
+    let next = false;
+    await page.route(`**${route}/models*`, async (intercept) => {
+      if (new URL(intercept.request().url()).searchParams.get('refresh') === '1') next = true;
+      const name = next ? 'Opus 5.6' : 'Opus 5.5';
+      const id = next ? 'claude-opus-5-6' : 'claude-opus-5-5';
+      await intercept.fulfill({
+        json: {
+          models: [
+            { id: 'opus', name },
+            { id, name, pinned: true },
+          ],
+          defaultModel: id,
+          source: 'Catalogo Claude Code.',
+        },
+      });
+    });
+    await page.setViewportSize({ width: 320, height: 780 });
+    await page.goto(`/?chat=${chat.id}`);
+    const summary = page.locator('.model-picker summary');
+    await expect(summary).toContainText('Opus 5.5 (opus)');
+    await summary.click();
+    const select = page.getByLabel('Modello della chat');
+    await page.getByRole('button', { name: 'Aggiorna modelli' }).click();
+    await expect(summary).toContainText('Opus 5.6 (opus)');
+    await expect(select).toHaveValue('opus');
+    await expect(select.locator('optgroup[label="Versioni fisse"] option')).toHaveText(
+      'Opus 5.6 (claude-opus-5-6)',
+    );
+    await select.selectOption('claude-opus-5-6');
+    await expect(summary).toContainText('Opus 5.6 (claude-opus-5-6)');
+    expect((await (await request.get(route)).json()).model).toBe('claude-opus-5-6');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    next = false;
+    await page.reload();
+    await summary.click();
+    await expect(select.locator('option[value="opus"]')).toHaveText('Opus 5.5 (opus)');
+    await expect(select).toHaveValue('claude-opus-5-6');
+  } finally {
+    await request.post(route + '/delete', { data: {} });
+  }
+});

@@ -3,10 +3,10 @@ import { open, readdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { modelSchema } from './agent-models';
+import { claudeModelSchema, modelSchema } from './agent-models';
 
-export function reportedModel(value: unknown): string | null {
-  const parsed = modelSchema.safeParse(value);
+export function reportedModel(value: unknown, agent: 'claude' | 'codex' = 'codex'): string | null {
+  const parsed = (agent === 'claude' ? claudeModelSchema : modelSchema).safeParse(value);
   return parsed.success ? parsed.data : null;
 }
 

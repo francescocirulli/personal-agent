@@ -37,6 +37,17 @@ record({ args: process.argv.slice(2), cwd: process.cwd(), home: process.env.CODE
 require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
   const message = JSON.parse(line);
   record(message);
+  if (message.type === 'control_request') {
+    if (state.hang) return setInterval(() => {}, 1000);
+    if (message.request.subtype !== 'initialize') process.exit(9);
+    console.log(JSON.stringify({ type: 'system', private: 'private-cli-diagnostic' }));
+    console.log(JSON.stringify({ type: 'control_response', response: {
+      request_id: message.request_id, subtype: 'success', response: {
+        account: { email: 'private-cli-diagnostic' }, models: state.claude
+      }
+    }}));
+    return;
+  }
   if (!message.id) return;
   if (state.hang) return;
   if (state.error) {
@@ -60,6 +71,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
     ...readConfig(),
     dataDir: dir,
     codexBin: bin,
+    claudeBin: bin,
     demo: false,
     audioKey: '',
     password: 'model-test-password',
@@ -203,20 +215,22 @@ test('malformed or looping pagination never exposes a partial catalog', async (t
   assert.equal((await f.calls()).filter((call) => call.method === 'model/list').length, 2);
 });
 
-test('shutdown cancels discovery and demo/Claude catalogs never spawn a CLI', async (t) => {
+test('shutdown cancels discovery for both agents and demo catalogs never spawn a CLI', async (t) => {
   const f = await fixture(t);
   const demo = new AgentModelCatalog({ ...f.config, demo: true });
   assert.ok((await demo.read('codex')).models.length);
+  assert.ok((await demo.read('claude')).models.some((model) => model.id === 'sonnet'));
   await demo.close();
-  assert.ok((await f.service.read('claude')).models.some((model) => model.id === 'sonnet'));
   assert.deepEqual(await f.calls(), []);
   await f.update({ hang: true });
   const pending = f.service.read('codex');
-  for (let i = 0; i < 100 && !(await f.calls()).some((call) => call.method === 'initialize'); i++)
-    await delay(10);
+  const claude = f.service.read('claude');
+  for (let i = 0; i < 100 && (await f.calls()).length < 4; i++) await delay(10);
   assert.ok((await f.calls()).some((call) => call.method === 'initialize'));
+  assert.ok((await f.calls()).some((call) => call.type === 'control_request'));
   await f.service.close();
   assert.equal((await pending).stale, true);
+  assert.equal((await claude).stale, true);
   assert.throws(() => f.service.read('codex'));
 });
 
@@ -279,4 +293,86 @@ test('catalog routes require authentication and support explicit refresh without
     await runtime.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+test('Claude resolves aliases, preserves version IDs and keeps account data and Codex isolated', async (t) => {
+  const f = await fixture(t);
+  const opus = {
+    value: 'opus',
+    displayName: 'Opus',
+    resolvedModel: 'claude-opus-5-6',
+    supportedEffortLevels: ['high', 'unsupported'],
+    description: 'private-cli-diagnostic',
+  };
+  await f.update({
+    pages: [{ data: [astra] }],
+    claude: [
+      { ...opus, value: 'default' },
+      opus,
+      opus,
+      { value: 'haiku', displayName: 'Haiku', resolvedModel: 'claude-haiku-4-5-20251001' },
+      { value: 'sonnet[1m]', displayName: 'Sonnet', resolvedModel: 'claude-sonnet-5[1m]' },
+      { value: 'claude-fable-5-2', displayName: 'Fable' },
+      { value: 'other', displayName: 'Other' },
+      { ...opus, value: '--bad' },
+      { ...opus, value: 'bad[flag]' },
+      { ...opus, resolvedModel: 'bad value' },
+    ],
+  });
+  const pending = f.service.read('claude');
+  assert.equal(pending, f.service.read('claude', true));
+  const [catalog, codex] = await Promise.all([pending, f.service.read('codex')]);
+  assert.equal(codex.models[0].id, astra.model);
+  assert.equal(catalog.defaultModel, 'claude-opus-5-6');
+  assert.equal(catalog.stale, false);
+  assert.deepEqual(
+    catalog.models.map((m) => [m.id, m.name, m.pinned]),
+    [
+      ['opus', 'Opus 5.6', false],
+      ['claude-opus-5-6', 'Opus 5.6', true],
+      ['haiku', 'Haiku 4.5', false],
+      ['claude-haiku-4-5-20251001', 'Haiku 4.5', true],
+      ['sonnet[1m]', 'Sonnet 5 · 1M', false],
+      ['claude-sonnet-5[1m]', 'Sonnet 5 · 1M', true],
+      ['claude-fable-5-2', 'Fable 5.2', true],
+      ['other', 'Other', false],
+    ],
+  );
+  assert.deepEqual(catalog.models[0].efforts, ['high']);
+  assert.ok(!JSON.stringify(catalog).includes('private-cli-diagnostic'));
+  const calls = await f.calls();
+  const cli = calls.find((call) => call.args?.includes('-p'));
+  assert.equal(cli.leaked, false);
+  for (const flag of [
+    '--no-session-persistence',
+    '--strict-mcp-config',
+    '--disable-slash-commands',
+    '{"disableAllHooks":true}',
+  ])
+    assert.ok(cli.args.includes(flag));
+  assert.deepEqual(
+    calls.filter((call) => call.type),
+    [{ type: 'control_request', request_id: 'models', request: { subtype: 'initialize' } }],
+  );
+  await f.update({ claude: [{ ...opus, resolvedModel: 'claude-opus-5-7' }] });
+  assert.equal(await f.service.read('claude'), catalog);
+  const next = await f.service.read('claude', true);
+  assert.equal(next.models[0].name, 'Opus 5.7');
+  assert.equal(await f.service.read('codex'), codex);
+  await f.update({ claude: 'private-cli-diagnostic' });
+  const stale = await f.service.read('claude', true);
+  assert.equal(stale.stale, true);
+  assert.deepEqual(stale.models, next.models);
+  assert.equal(stale.fetchedAt, next.fetchedAt);
+  assert.doesNotMatch(JSON.stringify(stale), /private-cli-diagnostic|Codex/);
+});
+
+test('Claude discovery failure without cache falls back to unversioned aliases', async (t) => {
+  const f = await fixture(t);
+  await f.update({ claude: [{ value: '--bad', displayName: 'Invalid' }] });
+  const result = await f.service.read('claude');
+  assert.equal(result.stale, true);
+  assert.equal(result.fetchedAt, null);
+  assert.ok(result.models.some((m) => m.id === 'sonnet' && m.name === 'sonnet'));
+  assert.match(result.source, /alias senza versione/);
 });

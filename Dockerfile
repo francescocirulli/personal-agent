@@ -1,5 +1,5 @@
 FROM node:22-bookworm-slim
-ARG CLAUDE_VERSION=2.1.280
+ARG CLAUDE_VERSION=2.1.358
 ARG CODEX_VERSION=0.180.0
 RUN apt-get update && apt-get install -y --no-install-recommends git gh python3 make g++ gosu ca-certificates openssh-client tini && rm -rf /var/lib/apt/lists/*
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_VERSION} @openai/codex@${CODEX_VERSION}

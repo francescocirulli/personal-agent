@@ -33,6 +33,17 @@ setInterval(() => {}, 1000);
 const { spawn } = require('node:child_process');
 const { writeFileSync, readFileSync, mkdirSync } = require('node:fs');
 const path = require('node:path');
+if (process.argv.includes('--no-session-persistence')) {
+  require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+    const request = JSON.parse(line);
+    if (request.type !== 'control_request' || request.request.subtype !== 'initialize') process.exit(9);
+    console.log(JSON.stringify({ type: 'control_response', response: {
+      request_id: request.request_id, subtype: 'success',
+      response: { models: [{ value: 'opus', displayName: 'Opus', resolvedModel: 'claude-opus-5-6' }] }
+    } }));
+  });
+  return;
+}
 if (process.argv.includes('app-server')) {
   require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
     const request = JSON.parse(line);
