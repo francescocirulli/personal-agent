@@ -18,6 +18,7 @@ export interface AgentCatalog {
   models: AgentModel[];
   source: string;
   fetchedAt: string | null;
+  stale?: boolean;
 }
 
 export const modelSchema = z

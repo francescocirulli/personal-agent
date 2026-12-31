@@ -26,7 +26,8 @@ import {
   type ChatToolsView,
 } from './chat-tools';
 import { prepareImages, ImageError, type ChatImage } from './images';
-import { agentModels, modelSchema } from './agent-models';
+import { modelSchema } from './agent-models';
+import { AgentModelCatalog } from './agent-model-catalog';
 import { codexSessionModel } from './session-model';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import multer from 'multer';
@@ -81,7 +82,11 @@ export function createApp(config: Config, routingDependencies: RoutingDependenci
   let audioSettings = saved.success ? saved.data : defaults;
   let audio = new AudioService({ ...config, ...audioSettings });
   const models = new AudioModels(config.audioBase, config.demo);
-  const catalog = routingDependencies.catalog || agentModels;
+  const modelCatalog = new AgentModelCatalog(config);
+  const catalog = (agent: 'claude' | 'codex', demo = config.demo, refresh = false) =>
+    routingDependencies.catalog
+      ? routingDependencies.catalog(agent, demo)
+      : modelCatalog.read(agent, refresh);
   const experiments = () => {
     const saved = experimentsSchema.safeParse(store.setting('experiments'));
     return saved.success ? saved.data : experimentsOff;
@@ -1082,7 +1087,13 @@ export function createApp(config: Config, routingDependencies: RoutingDependenci
     res.json({ ...input, configured: !!config.audioKey, demo: config.demo });
   });
   app.get('/api/agents/:agent/models', async (req, res) => {
-    res.json(await catalog(z.enum(['claude', 'codex']).parse(req.params.agent), config.demo));
+    res.json(
+      await catalog(
+        z.enum(['claude', 'codex']).parse(req.params.agent),
+        config.demo,
+        req.query.refresh === '1',
+      ),
+    );
   });
   app.get('/api/github', async (_req, res) => res.json(await github.info()));
   app.post('/api/conversations', async (req, res) => {
@@ -1186,7 +1197,9 @@ export function createApp(config: Config, routingDependencies: RoutingDependenci
     res.status(202).json({ runId });
   });
   app.get('/api/conversations/:id/models', async (req, res) => {
-    res.json(await catalog(getChat(String(req.params.id)).agent, config.demo));
+    res.json(
+      await catalog(getChat(String(req.params.id)).agent, config.demo, req.query.refresh === '1'),
+    );
   });
   app.post('/api/conversations/:id/routing', async (req, res) => {
     const chat = getChat(String(req.params.id));
@@ -1540,7 +1553,7 @@ export function createApp(config: Config, routingDependencies: RoutingDependenci
     terminal,
     async close() {
       closing = true;
-      await accounts.close();
+      await Promise.all([accounts.close(), modelCatalog.close()]);
       for (const handle of [...active.values(), ...gitOperations.values()])
         handle.controller.abort();
       await Promise.allSettled(

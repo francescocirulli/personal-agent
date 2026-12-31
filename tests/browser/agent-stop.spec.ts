@@ -31,18 +31,32 @@ setInterval(() => {}, 1000);
       bin,
       `#!/usr/bin/env node
 const { spawn } = require('node:child_process');
-const { writeFileSync, readFileSync } = require('node:fs');
+const { writeFileSync, readFileSync, mkdirSync } = require('node:fs');
 const path = require('node:path');
+if (process.argv.includes('app-server')) {
+  require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+    const request = JSON.parse(line);
+    if (!request.id) return;
+    if (!['initialize', 'model/list'].includes(request.method)) process.exit(9);
+    console.log(JSON.stringify({ id: request.id,
+      result: request.method === 'model/list' ? { data: [], nextCursor: null } : {} }));
+  });
+  return;
+}
 const claude = process.argv.includes('-p');
 const { DatabaseSync } = require('node:sqlite');
 const db = claude ? null : new DatabaseSync(path.join(process.env.CODEX_HOME, 'state_5.sqlite'));
-db?.exec('CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, model TEXT, updated_at INTEGER)');
+db?.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=1000;');
+db?.exec('CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, model TEXT, updated_at INTEGER, rollout_path TEXT)');
+const rollout = path.join(__dirname, 'sessions', 'rollout.jsonl');
+mkdirSync(path.dirname(rollout), { recursive: true });
+writeFileSync(rollout, '');
 const reportModel = () => {
   let model = 'fixture-model-one';
   try { model = readFileSync(path.join(__dirname, 'model-choice'), 'utf8'); } catch {}
   if (claude) console.log(JSON.stringify({ type: 'assistant', message: { model, content: [] } }));
-  else db.prepare('INSERT INTO threads VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET model=excluded.model,updated_at=excluded.updated_at')
-    .run('stop-resume-session', model, Math.floor(Date.now() / 1000));
+  else db.prepare('INSERT INTO threads VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET model=excluded.model,updated_at=excluded.updated_at')
+    .run('stop-resume-session', model, Math.floor(Date.now() / 1000), rollout);
 };
 console.log(JSON.stringify(claude
   ? { type: 'system', subtype: 'init', session_id: 'stop-resume-session' }
@@ -115,7 +129,10 @@ setInterval(() => {}, 1000);
         data: { model: 'fixture-next-choice' },
       });
       await modelPicker.locator('summary').click();
-      await expect(modelPicker.getByRole('status')).toHaveText('In uso: fixture-model-two');
+      await expect(modelPicker.getByRole('status').locator('p')).toHaveText([
+        'In uso: fixture-model-two',
+        'Contesto non ancora comunicato dalla CLI.',
+      ]);
       await expect(modelPicker.getByLabel('Modello della chat')).toHaveValue('fixture-next-choice');
       await expect(modelPicker.locator('summary')).toContainText('fixture-model-two');
       await modelPicker.getByLabel('Modello della chat').selectOption('');
@@ -147,9 +164,10 @@ setInterval(() => {}, 1000);
       await page.reload();
       await expect(modelPicker.locator('summary')).toContainText('fixture-model-two');
       await modelPicker.locator('summary').click();
-      await expect(modelPicker.getByRole('status')).toHaveText(
+      await expect(modelPicker.getByRole('status').locator('p')).toHaveText([
         'Ultimo modello usato: fixture-model-two',
-      );
+        'Contesto non ancora comunicato dalla CLI.',
+      ]);
       await modelPicker.locator('summary').click();
       await expect(card.getByText('Fermato', { exact: true })).toBeVisible();
       await expect(stop).toHaveCount(0);

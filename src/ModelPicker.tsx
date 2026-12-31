@@ -5,6 +5,11 @@ import { api, type Chat } from './api';
 import { AgentLogo } from './AgentLogo';
 import type { ExperimentView } from '../server/experiments';
 
+function modelLabel(model: { id: string; name: string }) {
+  const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return normalize(model.name) === normalize(model.id) ? model.name : `${model.name} (${model.id})`;
+}
+
 export function ModelPicker({ chat, onSaved }: { chat: Chat; onSaved(): Promise<void> }) {
   const [experiments, setExperiments] = useState<ExperimentView>();
   useEffect(() => {
@@ -32,24 +37,41 @@ export function ModelPicker({ chat, onSaved }: { chat: Chat; onSaved(): Promise<
   const [catalog, setCatalog] = useState<{
     models: { id: string; name: string }[];
     source: string;
+    fetchedAt?: string | null;
   }>({ models: [], source: '' });
+  const [catalogRequest, setCatalogRequest] = useState({ version: 0, force: false });
+  const [loadingCatalog, setLoadingCatalog] = useState(false);
+  const [catalogError, setCatalogError] = useState('');
   const [custom, setCustom] = useState(false),
     [value, setValue] = useState('');
   const [pending, setPending] = useState(false),
     [error, setError] = useState('');
   useEffect(() => {
+    setCatalog({ models: [], source: '' });
+    setCustom(false);
+    setValue('');
+  }, [chat.id]);
+  useEffect(() => {
     let disposed = false;
-    api<typeof catalog>(`/conversations/${chat.id}/models`)
+    setLoadingCatalog(true);
+    setCatalogError('');
+    api<typeof catalog>(
+      `/conversations/${chat.id}/models${catalogRequest.force ? '?refresh=1' : ''}`,
+    )
       .then((c) => {
         if (!disposed) setCatalog(c);
       })
       .catch(() => {
-        if (!disposed) setError('Catalogo non disponibile. Puoi inserire un ID modello.');
+        if (!disposed)
+          setCatalogError('Catalogo non disponibile. Puoi riprovare o inserire un ID modello.');
+      })
+      .finally(() => {
+        if (!disposed) setLoadingCatalog(false);
       });
     return () => {
       disposed = true;
     };
-  }, [chat.id]);
+  }, [chat.id, catalogRequest]);
   async function saveEffort(effort: Effort) {
     setPending(true);
     setError('');
@@ -75,9 +97,13 @@ export function ModelPicker({ chat, onSaved }: { chat: Chat; onSaved(): Promise<
       setPending(false);
     }
   }
+  const selectedModel = catalog.models.find((model) => model.id === chat.model);
   const modelName = chat.model
-    ? catalog.models.find((model) => model.id === chat.model)?.name || chat.model
+    ? selectedModel
+      ? modelLabel(selectedModel)
+      : chat.model
     : 'Modello predefinito';
+  const fetchedAt = catalog.fetchedAt ? new Date(catalog.fetchedAt) : null;
   const actual = chat.actualModel;
   const displayedModel = chat.modelPending
     ? 'Rilevamento modello…'
@@ -107,7 +133,13 @@ export function ModelPicker({ chat, onSaved }: { chat: Chat; onSaved(): Promise<
       }${contextUsage.state === 'running' ? ' · aggiornato durante il lavoro' : ' · ultima rilevazione'}`
     : 'Contesto non ancora comunicato dalla CLI.';
   return (
-    <details className="model-picker">
+    <details
+      className="model-picker"
+      onToggle={(event) => {
+        if (event.currentTarget.open)
+          setCatalogRequest((request) => ({ version: request.version + 1, force: false }));
+      }}
+    >
       <summary>
         <AgentLogo agent={chat.agent} />
         <span className="model-picker-current">
@@ -166,7 +198,7 @@ export function ModelPicker({ chat, onSaved }: { chat: Chat; onSaved(): Promise<
             )}
             {catalog.models.map((m) => (
               <option key={m.id} value={m.id}>
-                {m.name}
+                {modelLabel(m)}
               </option>
             ))}
             <option value="__custom">Altro modello…</option>
@@ -211,10 +243,29 @@ export function ModelPicker({ chat, onSaved }: { chat: Chat; onSaved(): Promise<
             </button>
           </form>
         )}
-        <small>
+        {chat.agent === 'codex' && (
+          <button
+            type="button"
+            disabled={loadingCatalog}
+            onClick={() =>
+              setCatalogRequest((request) => ({ version: request.version + 1, force: true }))
+            }
+          >
+            {loadingCatalog ? 'Aggiornamento modelli…' : 'Aggiorna modelli'}
+          </button>
+        )}
+        <small aria-live="polite">
           Dal prossimo messaggio. {catalog.source} I livelli di effort supportati dipendono dal
           modello.
+          {fetchedAt &&
+            Number.isFinite(fetchedAt.getTime()) &&
+            ` Catalogo letto: ${fetchedAt.toLocaleString('it-IT')}.`}
         </small>
+        {catalogError && (
+          <p role="alert" className="form-error">
+            {catalogError}
+          </p>
+        )}
         {error && (
           <p role="alert" className="form-error">
             {error}

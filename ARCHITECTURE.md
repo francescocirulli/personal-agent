@@ -48,6 +48,13 @@ Messages and attachments are persisted before execution. There is one active run
 
 The runner launches `claude -p` or `codex exec`, captures structured output, and saves the CLI session identifier for future resume. Public progress and tool activity are normalized for the UI. Events are persisted and replayed over SSE when a client reconnects. Closing the browser or an SSE connection does not stop work.
 
+The model picker and routing share `server/agent-model-catalog.ts`. It lists models
+through a short-lived Codex app-server with the filtered agent environment, bounded
+pagination, and a ten-second timeout. Concurrent requests share a probe; successful
+results expire after five minutes, and failed reads use an explicitly stale cached
+catalog for fifteen seconds. Explicit refresh bypasses that cache. Shutdown cancels
+the probe. No thread or model turn is started to discover models.
+
 Resolved models are stored separately from requested selections in `run_models`,
 with cascading run deletion and the originating CLI session identifier. Claude
 init and main-assistant events supply the model; subagent output is excluded.
